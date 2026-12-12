@@ -1,0 +1,41 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Ryujinx.Graphics.Metal: the Metal backend for MeloNX (Ryujinx).
+
+    Two halves:
+      - the shader half, which is complete and tested: keys, manifest, disk
+        cache, ahead-of-time translation and prewarm;
+      - the encoder half, which is sketched against IRenderer under RYUJINX.
+
+    Builds anywhere with the .NET SDK. No Apple dependency, so the shader half
+    runs its checks on Linux and in CI.
+  -->
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <LangVersion>latest</LangVersion>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <AssemblyName>Ryujinx.Graphics.Metal</AssemblyName>
+    <RootNamespace>Ryujinx.Graphics.Metal</RootNamespace>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+  </PropertyGroup>
+
+  <!-- The harness is its own project, and the shims are C and Objective-C. -->
+  <ItemGroup>
+    <Compile Remove="Harness/**" />
+    <Compile Remove="Native/**" />
+  </ItemGroup>
+
+  <!--
+    Inside MeloNX, define RYUJINX so MetalRenderer compiles against the real
+    Ryujinx.Graphics.GAL. The project reference is added by the MeloNX solution,
+    not here, so this file stays buildable on its own.
+  -->
+  <PropertyGroup Condition="'$(RyujinxTree)' != ''">
+    <DefineConstants>$(DefineConstants);RYUJINX</DefineConstants>
+  </PropertyGroup>
+
+</Project>

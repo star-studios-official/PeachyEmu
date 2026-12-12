@@ -1,0 +1,14 @@
+# PeachyEmu, built with xtool (cross-platform Xcode replacement).
+version: 1
+bundleID: app.peachy.emu
+
+# Info.plist adds file sharing, the nsp/xci/nup document types, the controller
+# support flag and both landscape orientations. It is on now: without it the app
+# starts in portrait only, because that is xtool's default.
+infoPath: Support/Info.plist
+
+# The entitlements raise the memory limit, which big games need. They are off
+# until a signing check has been made with your own Apple ID: a free account
+# cannot always sign the increased-memory entitlement.
+#
+# entitlementsPath: Support/PeachyEmu.entitlements

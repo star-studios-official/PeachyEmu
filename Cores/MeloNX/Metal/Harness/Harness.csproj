@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Runs the shader-half checks on any machine with the .NET SDK. -->
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <LangVersion>latest</LangVersion>
+    <AssemblyName>PrewarmCheck</AssemblyName>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../Ryujinx.Graphics.Metal.csproj" />
+  </ItemGroup>
+
+  <!-- The native shims need Metal and SPIRV-Cross, so they are not built here. -->
+  <ItemGroup>
+    <Compile Remove="../Native/**" />
+  </ItemGroup>
+
+</Project>
