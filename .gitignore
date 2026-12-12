@@ -9,3 +9,7 @@ DerivedData/
 
 /xtool
 /PeachyEngine/.build
+
+# Output of Cores/build-melonx-core.sh
+/Frameworks
+/.build-cores

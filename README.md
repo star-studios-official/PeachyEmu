@@ -176,6 +176,16 @@ xtool dev
 the connected device. Your phone is an iPhone 16, so it runs the app natively on
 A18. Add `--ipa` to `xtool dev build` for a `.ipa` file.
 
+### Build the MeloNX core without a Mac
+
+`.github/workflows/melonx-core.yml` builds `PeachyMeloNX.framework` on GitHub's
+macOS runner. Open the **Actions** tab, pick **MeloNX core**, then **Run
+workflow**. Download the **PeachyMeloNX** artifact when it finishes, unzip it,
+and copy the framework into `Documents/Cores/` on the phone.
+
+The runner has Xcode, so no `.nupkg` upload is needed: the job runs `dotnet
+workload install ios`, which fetches the packs from NuGet.
+
 ### What Linux needs
 
 | Piece | Command | State on this machine |

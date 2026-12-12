@@ -38,23 +38,49 @@ done
 echo "==> 1/5 Copying the PeachyEmu bridge into MeloNX"
 cp "$HERE/melonx_peachy.cs" "$MELONX/src/Ryujinx.Library/melonx_peachy.cs"
 
+publish_library() {
+    # DISABLE_UPDATER turns off the desktop updater, exactly as MeloNX's own iOS
+    # build does. Extra arguments come from the caller, one per word; CI uses
+    # that to skip the Xcode version check.
+    # shellcheck disable=SC2086
+    dotnet publish "$MELONX/src/Ryujinx.Library/Ryujinx.Library.csproj" \
+        -c Release \
+        -r ios-arm64 \
+        -p:ExtraDefineConstants=DISABLE_UPDATER \
+        -p:ValidateXcodeVersion=${VALIDATE_XCODE:-true} \
+        --self-contained true \
+        -o "$STAGE/publish" \
+        $EXTRA_PUBLISH_ARGS
+}
+
 echo "==> 2/5 Publishing Ryujinx.Library for ios-arm64"
 rm -rf "$STAGE"
 mkdir -p "$STAGE"
-# DISABLE_UPDATER turns off the desktop updater, exactly as MeloNX's own iOS
-# build does. See iosemu/MeloNX/COMPILING.md.
-dotnet publish "$MELONX/src/Ryujinx.Library/Ryujinx.Library.csproj" \
-    -c Release \
-    -r ios-arm64 \
-    -p:ExtraDefineConstants=DISABLE_UPDATER \
-    --self-contained true \
-    -o "$STAGE/publish"
+extra_args="${EXTRA_PUBLISH_ARGS:-}"
+if [[ "$extra_args" == *ValidateXcodeVersion=false* ]]; then
+    VALIDATE_XCODE=false
+    EXTRA_PUBLISH_ARGS="${extra_args//-p:ValidateXcodeVersion=false/}"
+fi
+publish_library
+
+# A shared library is what the app loads. If this .NET version writes a static
+# library instead, ask for a shared one and publish again.
+if ! find "$STAGE/publish" -maxdepth 1 -name '*.dylib' | grep -q .; then
+    echo "    no .dylib yet: publishing again with NativeLib=Shared"
+    rm -rf "$STAGE/publish"
+    EXTRA_PUBLISH_ARGS="$EXTRA_PUBLISH_ARGS -p:NativeLib=Shared"
+    publish_library
+fi
 
 echo "==> 3/5 Packing the runtime output into a framework"
 # A .NET iOS self-contained publish writes lib<Assembly>.dylib plus the managed
 # assemblies. The dylib is the Mach-O that exports our melonx_* entry points.
 DYLIB="$(find "$STAGE/publish" -maxdepth 1 -name '*.dylib' | head -n 1)"
-[[ -n "$DYLIB" ]] || { echo "error: no dylib in $STAGE/publish" >&2; exit 1; }
+if [[ -z "$DYLIB" ]]; then
+    echo "error: no dylib in $STAGE/publish. The publish wrote:" >&2
+    ls -la "$STAGE/publish" >&2
+    exit 1
+fi
 
 FW="$STAGE/$NAME.framework"
 rm -rf "$FW"
@@ -85,11 +111,24 @@ cat > "$FW/Info.plist" <<PLIST
 PLIST
 
 echo "==> 4/5 Checking the entry points exist"
-for symbol in melonx_initialize melonx_start melonx_stop melonx_button; do
+missing=""
+for symbol in melonx_initialize melonx_set_layer melonx_load_keys \
+              melonx_start melonx_stop melonx_pause melonx_button \
+              melonx_stick melonx_is_running melonx_last_error; do
     if ! nm -gU "$FW/$NAME" 2>/dev/null | grep -q " _$symbol\$"; then
-        echo "warning: $symbol is not exported. Check that melonx_peachy.cs was compiled." >&2
+        missing="$missing $symbol"
     fi
 done
+
+if [[ -n "$missing" ]]; then
+    if [[ "${PEACHY_REQUIRE_SYMBOLS:-0}" == "1" ]]; then
+        echo "error: these entry points are not exported:$missing" >&2
+        echo "       Check that melonx_peachy.cs was compiled into the library." >&2
+        exit 1
+    fi
+    echo "warning: not exported:$missing" >&2
+    echo "         Check that melonx_peachy.cs was compiled into the library." >&2
+fi
 
 echo "==> 5/5 Copying the framework into the app"
 mkdir -p "$OUT"

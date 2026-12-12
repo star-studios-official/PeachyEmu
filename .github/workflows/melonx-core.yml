@@ -1,0 +1,220 @@
+# Builds the MeloNX core, PeachyMeloNX.framework, on GitHub's own macOS runner.
+#
+# You do not need a Mac. The runner has macOS and Xcode. .NET needs Xcode to
+# link an iOS binary, so a Mac is the only place this build can happen.
+#
+# You do not need to upload .nupkg files either. On macOS,
+# `dotnet workload install ios` downloads the same Microsoft.iOS packs from
+# NuGet. The packs you saved for the Linux build are not used here.
+#
+# How to use it:
+#   1. Open the Actions tab, pick "MeloNX core", then "Run workflow".
+#   2. Wait for the macOS job.
+#   3. Open the finished run and download the "PeachyMeloNX" artifact.
+#   4. Unzip it, then copy PeachyMeloNX.framework into Documents/Cores/ on the
+#      phone with the Files app.
+#   5. In PeachyEmu, open Settings and tap "Reload cores".
+
+name: MeloNX core
+
+on:
+  push:
+    branches: [main, master]
+    paths:
+      - "Cores/**"
+      - ".github/workflows/melonx-core.yml"
+  pull_request:
+    paths:
+      - "Cores/**"
+      - ".github/workflows/melonx-core.yml"
+  workflow_dispatch:
+    inputs:
+      melonx_ref:
+        description: "Branch, tag or commit of the MeloNX fork to build"
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: melonx-core-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  DOTNET_VERSION: "10.0.x"
+  MELONX_REPO: "star-studios-official/melonX"
+  MELONX_REF: ${{ github.event.inputs.melonx_ref }}
+  FRAMEWORK: PeachyMeloNX.framework
+  CORE_NAME: PeachyMeloNX
+
+jobs:
+  # The C# half of the Metal backend needs no Apple toolchain. Check it first,
+  # so a compile error shows up in one minute instead of one hour.
+  shader-checks:
+    name: Metal backend checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Get the code
+        uses: actions/checkout@v4
+
+      - name: Install .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: ${{ env.DOTNET_VERSION }}
+
+      - name: Build and run the checks
+        run: dotnet run --project Cores/MeloNX/Metal/Harness/Harness.csproj
+
+  melonx-framework:
+    name: Build PeachyMeloNX.framework
+    runs-on: macos-15
+    timeout-minutes: 90
+    steps:
+      - name: Get PeachyEmu
+        uses: actions/checkout@v4
+
+      # The fork must be public, or the job needs a token with read access.
+      - name: Get MeloNX
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ env.MELONX_REPO }}
+          ref: ${{ env.MELONX_REF }}
+          path: melonx
+          submodules: recursive
+          fetch-depth: 1
+
+      - name: Install .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: ${{ env.DOTNET_VERSION }}
+
+      - name: Cache NuGet packages
+        uses: actions/cache@v4
+        with:
+          path: ~/.nuget/packages
+          key: nuget-${{ runner.os }}-${{ hashFiles('melonx/**/Directory.Packages.props', 'melonx/**/*.csproj') }}
+          restore-keys: nuget-${{ runner.os }}-
+
+      # The ios workload is the .NET for iOS SDK plus its runtime packs. This is
+      # the step that replaces your folder of .nupkg files.
+      - name: Install the iOS workload
+        run: dotnet workload install ios --ignore-failed-sources
+
+      # Each Microsoft.iOS pack names the Xcode it was built for, for example
+      # Microsoft.iOS.Sdk.net10.0_26.0_11017 needs Xcode 26.0. A runner can
+      # carry a newer workload than its default Xcode, so pick the right one.
+      - name: Pick the Xcode the workload asks for
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          dotnet_bin="$(command -v dotnet)"
+          dotnet_root="$(cd "$(dirname "$dotnet_bin")" && pwd -P)"
+
+          packs=""
+          for dir in "$dotnet_root/packs" "$HOME/.dotnet/packs" /usr/local/share/dotnet/packs; do
+            if [[ -d "$dir" ]]; then packs="$dir"; break; fi
+          done
+
+          if [[ -z "$packs" ]]; then
+            echo "::warning::No .NET packs folder found. Using the default Xcode."
+            xcodebuild -version
+            exit 0
+          fi
+
+          # macOS ships BSD sort, which has no -V. Sort the numbers instead.
+          full_version="$(for dir in "$packs"/Microsoft.iOS.Sdk.net10.0_*; do
+                            [[ -d "$dir" ]] || continue
+                            echo "${dir##*_}"
+                          done | sort -t. -k1,1n -k2,2n -k3,3n | tail -n 1)"
+          if [[ -z "$full_version" ]]; then
+            echo "::warning::No Microsoft.iOS pack found. Using the default Xcode."
+            xcodebuild -version
+            exit 0
+          fi
+
+          # 26.0.11017 -> 26.0, the Xcode version that pack was built for.
+          want="$(echo "$full_version" | cut -d. -f1,2)"
+          echo "The workload pack is $full_version, so it wants Xcode $want."
+
+          app="/Applications/Xcode_${want}.app"
+          if [[ ! -d "$app" ]]; then
+            app="$(ls -d /Applications/Xcode_${want}*.app 2>/dev/null | sort -t. -k1,1n -k2,2n | tail -n 1 || true)"
+          fi
+
+          if [[ -n "$app" && -d "$app" ]]; then
+            sudo xcode-select -s "$app"
+            echo "Using $app"
+          else
+            echo "::warning::Xcode $want is not on this runner. Using the default."
+            echo "PEACHY_XCODE_MISMATCH=1" >> "$GITHUB_ENV"
+          fi
+
+          xcodebuild -version
+          dotnet --info | sed -n '1,12p'
+
+      - name: Build the framework
+        shell: bash
+        env:
+          MELONX_SOURCE: ${{ github.workspace }}/melonx
+          PEACHY_REQUIRE_SYMBOLS: "1"
+        run: |
+          set -euo pipefail
+          # A workload newer than the runner's Xcode is common. The check can be
+          # skipped, and the build then says if the SDK really is too new.
+          if [[ "${PEACHY_XCODE_MISMATCH:-0}" == "1" ]]; then
+            export EXTRA_PUBLISH_ARGS="-p:ValidateXcodeVersion=false"
+          fi
+          bash Cores/build-melonx-core.sh
+
+      - name: Check the framework
+        shell: bash
+        run: |
+          set -euo pipefail
+          fw="Frameworks/${FRAMEWORK}"
+          bin="$fw/${CORE_NAME}"
+
+          test -f "$bin" || { echo "::error::No $bin"; exit 1; }
+          lipo -info "$bin"
+
+          # Every entry point the Swift side looks for. A missing one makes the
+          # app grey out the core, so the build fails here instead.
+          for symbol in melonx_initialize melonx_set_layer melonx_load_keys \
+                        melonx_start melonx_stop melonx_pause melonx_button \
+                        melonx_stick melonx_is_running melonx_last_error; do
+            if ! nm -gU "$bin" | grep -q " _${symbol}\$"; then
+              echo "::error::$symbol is not exported by $bin"
+              exit 1
+            fi
+          done
+
+          du -sh "$fw"
+          {
+            echo "### ${FRAMEWORK}"
+            echo
+            echo "- Core binary: $(lipo -info "$bin" | sed 's/^.*: //')"
+            echo "- Framework size: $(du -sh "$fw" | cut -f1)"
+            echo "- MeloNX commit: $(git -C melonx rev-parse --short HEAD)"
+            echo "- Size of the binary: $(du -h "$bin" | cut -f1)"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Zip the framework
+        shell: bash
+        run: |
+          set -euo pipefail
+          # ditto keeps the framework's symlinks and structure, which `zip`
+          # does not always do.
+          ditto -c -k --sequesterRsrc --keepParent "Frameworks/${FRAMEWORK}" "${FRAMEWORK}.zip"
+          shasum -a 256 "${FRAMEWORK}.zip" | tee "${FRAMEWORK}.sha256"
+
+      - name: Upload the framework
+        uses: actions/upload-artifact@v4
+        with:
+          name: PeachyMeloNX
+          path: |
+            PeachyMeloNX.framework.zip
+            PeachyMeloNX.framework.sha256
+          if-no-files-found: error
+          retention-days: 30

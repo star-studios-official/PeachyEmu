@@ -67,6 +67,24 @@ about forty fields, and one wrong `bool` offset would corrupt memory.
 Build: `Cores/build-melonx-core.sh`, on macOS, after
 `dotnet workload install ios`.
 
+### Build it without a Mac
+
+`.github/workflows/melonx-core.yml` builds it on GitHub's own macOS runner:
+
+1. Open the **Actions** tab, pick **MeloNX core**, then **Run workflow**.
+   You can name a branch, tag or commit of the fork to build.
+2. Wait for the job. A first run takes about 20 minutes.
+3. Open the finished run and download the **PeachyMeloNX** artifact.
+4. Unzip it. Copy `PeachyMeloNX.framework` into `Documents/Cores/` on the
+   phone with the Files app.
+5. In PeachyEmu, open Settings and tap **Reload cores**.
+
+The runner has Xcode, so you do not need to upload any `.nupkg` file. The job
+runs `dotnet workload install ios`, which fetches the same packs from NuGet.
+
+The job fails if any of the ten `melonx_*` entry points is missing. That is on
+purpose: a framework without them makes the app grey out the core.
+
 Known gap: `WindowBase.set_view_size` is private, so the view size does not reach
 the core yet. Make it `internal` in MeloNX and call it from the bridge.
 
@@ -153,7 +171,8 @@ The app cannot grant JIT to itself. A JIT launcher or a debugger does that.
   non-indexed draws, present (`Sources/PeachyRenderer/FrameRenderer.swift`).
 - [x] Load a core from `Documents/Cores/`, with a Reload button.
 - [x] Per-core settings screen, and the JIT check.
-- [ ] Build `PeachyMeloNX.framework` (needs macOS and the iOS workload).
+- [ ] Build `PeachyMeloNX.framework`. The workflow is ready; wait for the
+  first green run on the macOS runner.
 - [ ] Write `peachy_lichii.cpp`.
 - [ ] Move `melonx_start` off the calling thread: the C# bridge must return as
   soon as its own worker is running, because the app calls it on the main
